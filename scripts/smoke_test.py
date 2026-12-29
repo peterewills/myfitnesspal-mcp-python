@@ -39,7 +39,7 @@ SCRATCH_DATE = "2025-01-01"
 EXPECTED_TOOLS = {
     "mfp_get_diary", "mfp_search_food", "mfp_get_food_details", "mfp_add_food_to_diary",
     "mfp_remove_food_from_diary", "mfp_create_custom_food", "mfp_list_own_foods",
-    "mfp_delete_custom_food", "mfp_list_recipes",
+    "mfp_delete_custom_food", "mfp_list_recipes", "mfp_get_measurements",
 }
 
 
@@ -94,7 +94,14 @@ async def run_checks(url, writes):
                 out = await call(session, "mfp_get_diary", response_format="json")
                 check("meals" in out, "no meals key")
 
+            async def measurements():
+                # far enough back to need a second page of results
+                out = await call(session, "mfp_get_measurements", start_date="2016-01-01",
+                                 response_format="json")
+                check(out["count"] > 500, f"expected more than one page, got {out['count']}")
+
             await step("tools/list", tools_listed())
+            await step("mfp_get_measurements", measurements())
             mfp_id = await step("mfp_search_food", search())
             if mfp_id:
                 await step("mfp_get_food_details",

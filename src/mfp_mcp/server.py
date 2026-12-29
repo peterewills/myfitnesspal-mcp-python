@@ -895,6 +895,31 @@ class GetDiaryInput(BaseModel):
     )
 
 
+class GetMeasurementsInput(BaseModel):
+    """Input model for getting measurements."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    measurement: str = Field(
+        default="Weight",
+        description="Type of measurement to retrieve (e.g., 'Weight', 'Body Fat', 'Waist')",
+    )
+    start_date: Optional[str] = Field(
+        default=None,
+        description="Start date in YYYY-MM-DD format. Defaults to 30 days before end_date.",
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+    )
+    end_date: Optional[str] = Field(
+        default=None,
+        description="End date in YYYY-MM-DD format. Defaults to today.",
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+    )
+    response_format: ResponseFormat = Field(
+        default=ResponseFormat.MARKDOWN,
+        description="Output format: 'markdown' for human-readable or 'json' for structured data",
+    )
+
+
 class SearchFoodInput(BaseModel):
     """Input model for searching foods."""
 
@@ -1769,6 +1794,60 @@ def get_diary_v2(client, target_date: date) -> Dict[str, Any]:
     }
 
 
+def get_measurements_v2(client, measurement: str, start: date, end: date) -> Dict[str, Any]:
+    """
+    One measurement type's values by date, oldest first.
+
+    /v2/measurements ignores date filters and returns at most 500 items a page,
+    newest first, so page with `offset` and filter here.
+    """
+    wanted = measurement.strip().lower()
+    values: Dict[str, float] = {}
+    unit = None
+    offset = 0
+    while True:
+        response = client.session.get(
+            f"{MFP_API_BASE}/v2/measurements",
+            params={"type": measurement, "offset": offset},
+            headers=_mfp_api_headers(client),
+            timeout=30,
+        )
+        if response.status_code != 200:
+            raise RuntimeError(f"Could not fetch measurements: HTTP {response.status_code}")
+        body = response.json()
+        items = body.get("items", [])
+        for item in items:
+            if (item.get("type", "").strip().lower() == wanted
+                    and start <= parse_date(item["date"]) <= end):
+                # newest first, so the first value seen for a date wins
+                values.setdefault(item["date"], float(item["value"]))
+                unit = unit or item.get("unit")
+        offset += len(items)
+        if not items or not body.get("has_more") or parse_date(items[-1]["date"]) < start:
+            break
+
+    ordered = dict(sorted(values.items()))
+    data = {
+        "measurement_type": measurement,
+        "unit": unit,
+        "start_date": str(start),
+        "end_date": str(end),
+        "count": len(ordered),
+        "values": ordered,
+    }
+    if ordered:
+        v = list(ordered.values())
+        data["summary"] = {
+            "latest": v[-1],
+            "earliest": v[0],
+            "change": round(v[-1] - v[0], 2),
+            "min": min(v),
+            "max": max(v),
+            "average": round(sum(v) / len(v), 2),
+        }
+    return data
+
+
 def remove_diary_entry_v2(client, entry_id: str) -> None:
     """
     Delete a food diary entry by the UUID the v2 diary API assigned it
@@ -2599,6 +2678,41 @@ class _RedactPathSecret(logging.Filter):
                 for a in record.args
             )
         return True
+
+
+@mcp.tool(
+    name="mfp_get_measurements",
+    annotations={
+        "title": "Get Body Measurements",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    },
+)
+async def mfp_get_measurements(params: GetMeasurementsInput) -> str:
+    """
+    Get body measurements (weight by default) over a date range, one value per date.
+
+    Args:
+        params: GetMeasurementsInput containing:
+            - measurement (str): Type of measurement (default 'Weight')
+            - start_date (str, optional): defaults to 30 days before end_date
+            - end_date (str, optional): defaults to today
+            - response_format (str): 'markdown' or 'json'
+
+    Returns:
+        str: unit, values by date (oldest first) and summary statistics
+    """
+    try:
+        client = get_mfp_client()
+        end = parse_date(params.end_date)
+        start = parse_date(params.start_date) if params.start_date else end - timedelta(days=30)
+        data = await asyncio.to_thread(get_measurements_v2, client, params.measurement, start, end)
+        return format_response(data, params.response_format, f"{params.measurement} History")
+
+    except Exception as e:
+        return f"Error getting measurements: {str(e)}"
 
 
 def main():

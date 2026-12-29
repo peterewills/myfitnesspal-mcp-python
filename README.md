@@ -1,6 +1,6 @@
 # MyFitnessPal MCP Server
 
-A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that enables AI assistants like Claude to interact with your MyFitnessPal data, focused on the food diary: reading it, searching foods (including your recipes and custom foods), logging and removing entries, and managing custom foods.
+A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that enables AI assistants like Claude to interact with your MyFitnessPal data, focused on the food diary and weigh-ins: reading them, searching foods (including your recipes and custom foods), logging and removing entries, and managing custom foods.
 
 It runs two ways:
 
@@ -14,6 +14,7 @@ The server also sends usage instructions to the client (read the diary before lo
 | Tool | Type | Description |
 |------|------|-------------|
 | `mfp_get_diary` | Read | Get food diary entries for any date |
+| `mfp_get_measurements` | Read | Get weigh-ins (or another body measurement) over a date range |
 | `mfp_search_food` | Read | Search your recipes, your custom foods and the MyFitnessPal database |
 | `mfp_list_recipes` | Read | List your saved recipes with nutrition per serving |
 | `mfp_get_food_details` | Read | Get detailed nutrition info for a food item |
@@ -28,6 +29,8 @@ The server also sends usage instructions to the client (read the diary before lo
 MyFitnessPal has no public API. Everything here goes through MFP's internal JSON APIs, the ones its own web client uses, authenticated with your session: the diary, food search, food details and recipes through the v2 API (`api.myfitnesspal.com/v2`), and custom foods through the website's `/api/services` endpoints. [`python-myfitnesspal`](https://github.com/coddingtonbear/python-myfitnesspal) is used only to open the session (it trades the cookies for the v2 API's bearer token); none of its HTML scraping is used, since MFP has been retiring those pages.
 
 **The diary** (`mfp_get_diary`) reads the day's food entries from `GET /v2/diary?types=food_entry`, groups them by meal, and sums the totals. Goals come from `GET /v2/nutrient-goals`, which returns rules with a validity window and one goal set per weekday; the diary uses the one in force on that date and reports what remains. Water, notes and exercise are not included.
+
+**Measurements** (`mfp_get_measurements`) reads `GET /v2/measurements`. That endpoint ignores date filters and returns at most 500 entries a page, newest first, so the server pages with `offset` and filters by date itself.
 
 **Custom-food writes** (`mfp_create_custom_food`, `mfp_list_own_foods`,
 `mfp_delete_custom_food`) use a different endpoint family: MFP's v2 API exposes no
